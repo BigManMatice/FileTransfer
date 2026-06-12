@@ -1,0 +1,92 @@
+# GitLab CI/CD Pipeline for Large File Transfer App
+# This file automates deployment of frontend to GitLab Pages and backend to Heroku/Railway
+
+image: node:18
+
+stages:
+  - build
+  - deploy
+
+variables:
+  # Frontend build output directory
+  PUBLIC_DIR: "public"
+
+# Build Frontend for GitLab Pages
+build:frontend:
+  stage: build
+  script:
+    - echo "Building React frontend for GitLab Pages..."
+    - cd frontend
+    - npm ci
+    - npm run build
+    - cd ..
+  artifacts:
+    paths:
+      - frontend/build
+    expire_in: 1 day
+  only:
+    - main
+    - master
+
+# Deploy Frontend to GitLab Pages
+deploy:frontend:
+  stage: deploy
+  image: alpine:latest
+  script:
+    - mkdir -p public
+    - cp -r frontend/build/* public/
+  artifacts:
+    paths:
+      - public
+  only:
+    - main
+    - master
+  environment:
+    name: production
+    url: https://$CI_PROJECT_NAMESPACE.gitlab.io/$CI_PROJECT_NAME/
+
+# Deploy Backend to Heroku
+deploy:backend:heroku:
+  stage: deploy
+  image: alpine:latest
+  before_script:
+    - apk add --no-cache git curl
+    - git remote add heroku https://heroku:$HEROKU_API_TOKEN@git.heroku.com/$HEROKU_APP_NAME.git || true
+  script:
+    - echo "Deploying backend to Heroku..."
+    - git push -f heroku HEAD:main
+  only:
+    - main
+    - master
+  environment:
+    name: production-backend
+    url: https://$HEROKU_APP_NAME.herokuapp.com
+
+# Deploy Backend to Railway.app (Alternative)
+deploy:backend:railway:
+  stage: deploy
+  image: alpine:latest
+  before_script:
+    - apk add --no-cache curl
+  script:
+    - echo "Deploying to Railway..."
+    - curl -X POST https://deploy.railway.app \
+        -H "Authorization: Bearer $RAILWAY_TOKEN" \
+        -H "Content-Type: application/json" \
+        -d '{"gitRepo":"'$CI_PROJECT_PATH_SLUG'","branch":"'$CI_COMMIT_BRANCH'"}' || true
+  only:
+    - main
+    - master
+  when: manual  # Manual trigger to avoid double deployments
+
+# Build and test backend
+test:backend:
+  stage: build
+  script:
+    - echo "Testing backend..."
+    - npm ci
+    - npm test
+  only:
+    - main
+    - master
+  allow_failure: true
